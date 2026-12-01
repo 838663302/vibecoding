@@ -44,4 +44,5 @@ desktop/models/
 desktop/dist/
 desktop/build/
 desktop/*.spec
+desktop/kernel.errors.txt
 .vscode

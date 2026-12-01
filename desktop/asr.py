@@ -526,7 +526,8 @@ class AsrEngine:
             chunk_out_lens.append(l3)
 
         x_conv = np.stack(chunks, axis=0)[:, None, :, :]  # [N, 1, 128, 100]
-        conv_out = self._conv([x_conv])[0]  # [N, max_t_out, 896]
+        # 新版 OpenVINO 的 ov.Tensor 不支持 slice 索引，先转成 numpy 再切片
+        conv_out = np.asarray(self._conv([x_conv])[0])  # [N, max_t_out, 896]
 
         # Gather valid frames
         valid = [conv_out[i, : chunk_out_lens[i], :] for i in range(len(chunks))]
@@ -542,7 +543,7 @@ class AsrEngine:
             e = min(total_t, s + win_after)
             mask[0, 0, s:e, s:e] = 0.0
 
-        audio_embeds = self._enc([hidden, mask])[0]  # [total_t, 1024]
+        audio_embeds = np.asarray(self._enc([hidden, mask])[0])  # [total_t, 1024]
         return audio_embeds.astype(np.float32)
 
     def transcribe(self, samples_16k: list[float]) -> str:
@@ -584,8 +585,9 @@ class AsrEngine:
             empty_kv = [np.zeros((1, nkv, 0, hdim), dtype=np.float32) for _ in range(2 * nl)]
 
             outs = self._dec([inputs_embeds, causal, pos_ids, *empty_kv])
-            logits = outs[0]
-            kv = list(outs[1:])
+            logits = np.asarray(outs[0])
+            # 新版 OpenVINO 的结果容器不支持切片（outs[1:] 会报 Unknown key type: slice），按整数索引取
+            kv = [np.asarray(outs[i]) for i in range(1, len(outs))]
 
             eos_ids = {int(self._tokenizer.eos_token_id or 151645), 151643, 151645}
             gen_ids: list[int] = []
@@ -600,8 +602,8 @@ class AsrEngine:
                 nxt_mask = np.zeros((1, 1, 1, cur_len + 1), dtype=np.float32)
                 nxt_pos = np.full((3, 1, 1), cur_len, dtype=np.int64)
                 outs = self._dec([nxt_emb, nxt_mask, nxt_pos, *kv])
-                logits = outs[0]
-                kv = list(outs[1:])
+                logits = np.asarray(outs[0])
+                kv = [np.asarray(outs[i]) for i in range(1, len(outs))]
                 cur_len += 1
 
             text = self._tokenizer.decode(gen_ids, skip_special_tokens=True)
